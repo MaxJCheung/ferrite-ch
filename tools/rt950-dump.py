@@ -125,6 +125,7 @@ def main():
     buf = bytearray()
 
     def fill(n):
+        nonlocal buf
         deadline = time.monotonic() + 10
         while len(buf) < n and time.monotonic() < deadline:
             chunk = ser.read(n - len(buf))
