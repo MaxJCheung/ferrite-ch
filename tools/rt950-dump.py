@@ -125,12 +125,14 @@ def main():
     buf = bytearray()
 
     def fill(n):
-        while len(buf) < n:
+        deadline = time.monotonic() + 10
+        while len(buf) < n and time.monotonic() < deadline:
             chunk = ser.read(n - len(buf))
-            if not chunk:
-                return False
-            buf += chunk
-        return True
+            if chunk:
+                buf += chunk
+            else:
+                time.sleep(0.002)
+        return len(buf) >= n
 
     while True:
         # The cable can drop or garble a byte, especially around the reader's
