@@ -26,14 +26,14 @@ TYPE_BLOCK = ord("B")
 TYPE_END = ord("E")
 
 
-def read_until_prompt(ser, max_t=4.0):
+def read_until(ser, needle=b"> ", max_t=4.0):
     buf = bytearray()
     t0 = time.time()
     while time.time() - t0 < max_t:
         b = ser.read(1)
         if b:
             buf += b
-            if buf.endswith(b"> "):
+            if buf.endswith(needle):
                 break
         else:
             time.sleep(0.005)
@@ -72,7 +72,7 @@ def main():
     ser.reset_input_buffer()
 
     ser.write(b"flash\n")
-    flash_line = read_until_prompt(ser, 5).decode("ascii", "replace")
+    flash_line = read_until(ser, b"> ", 5).decode("ascii", "replace")
     print("[reader]", flash_line.replace("\r\n", " ").strip())
     size = parse_size(flash_line)
     if size is None:
@@ -82,13 +82,16 @@ def main():
         print(f"[+] chip size {size} bytes ({size // 1024 // 1024} MB)")
 
     ser.write(f"fdump 0 {size} {FAST_BAUD}\n".encode())
-    ready = read_until_prompt(ser, 5).decode("ascii", "replace")
+    ready = read_until(ser, b"ready", 5).decode("ascii", "replace")
     print("[reader]", ready.replace("\r\n", " ").strip())
     if "ready" not in ready:
         print("[!] reader did not answer 'ready'")
         return 1
 
+    # Reader switches baud as soon as it has printed "ready"; switch immediately,
+    # then bind the binary handshake to the fast rate.
     ser.baudrate = FAST_BAUD
+    time.sleep(0.05)
     ser.reset_input_buffer()
 
     ok = False
@@ -148,7 +151,7 @@ def main():
 
     ser.baudrate = CONSOLE_BAUD
     time.sleep(0.7)
-    tail = read_until_prompt(ser, 3).decode("ascii", "replace")
+    tail = read_until(ser, b"> ", 3).decode("ascii", "replace")
     print("[reader]", tail.replace("\r\n", " ").strip())
 
     actual = zlib.crc32(bytes(data)) & 0xFFFFFFFF
