@@ -20,7 +20,9 @@ HDR = 10
 SYNC = b"FDS1"
 SYNC_OK = b"FDOK"
 CONSOLE_BAUD = 115200
-FAST_BAUD = 230400
+# Use the console rate for the whole dump: no UART reclock after `ready`, so
+# a flaky CH340 cable is far less likely to drift out of sync mid-transfer.
+FAST_BAUD = 115200
 
 TYPE_BLOCK = ord("B")
 TYPE_END = ord("E")
