@@ -121,34 +121,78 @@ def main():
     data = bytearray()
     data_crc = None
     blocks = 0
+    resyncs = 0
+    buf = bytearray()
+
+    def fill(n):
+        while len(buf) < n:
+            chunk = ser.read(n - len(buf))
+            if not chunk:
+                return False
+            buf += chunk
+        return True
+
     while True:
-        hdr = read_exact(ser, HDR, 10)
-        if hdr[:2] != b"FD":
-            print("[!] lost frame sync")
+        # The cable can drop or garble a byte, especially around the reader's
+        # 64 KB screen-update points. Never trust the previous frame boundary:
+        # scan for the next `FD`, validate the whole frame, and resend on NAK.
+        idx = buf.find(b"FD")
+        if idx < 0:
+            if not fill(2):
+                print("[!] no more frames from reader")
+                return 1
+            continue
+        if idx > 0:
+            resyncs += 1
+            del buf[:idx]
+
+        if not fill(HDR):
+            print("[!] timeout reading frame header")
             return 1
+        hdr = buf[:HDR]
         typ = hdr[2]
         addr = struct.unpack("<I", hdr[4:8])[0]
         ln = struct.unpack("<H", hdr[8:10])[0]
-        payload = read_exact(ser, ln + 4, 10)
-        body = payload[:ln]
-        crc = struct.unpack("<I", payload[ln:ln + 4])[0]
+        if not fill(HDR + ln + 4):
+            print("[!] timeout reading frame body")
+            return 1
+        body = buf[HDR:HDR + ln]
+        crc = struct.unpack("<I", buf[HDR + ln:HDR + ln + 4])[0]
         expect = zlib.crc32(body, zlib.crc32(hdr)) & 0xFFFFFFFF
         if crc != expect:
             ser.write(NAK)
+            ser.flush()
+            buf.clear()
+            resyncs += 1
             continue
-        ser.write(ACK)
+        del buf[:HDR + ln + 4]
+
         if typ == TYPE_BLOCK:
-            data += body
-            blocks += 1
-            if blocks % 64 == 0:
-                print(f"    {len(data)} / {size}")
+            ser.write(ACK)
+            ser.flush()
+            if addr == len(data):
+                data += body
+                blocks += 1
+                mark = f"  (resyncs {resyncs})" if resyncs else ""
+                if blocks % 64 == 0:
+                    print(f"    {len(data)} / {size}{mark}")
+            elif addr < len(data):
+                pass  # reader retried a block we already have
+            else:
+                print(f"[!] out-of-order block at {addr}, have {len(data)}")
+                ser.write(CAN)
+                ser.flush()
+                return 1
         elif typ == TYPE_END:
+            ser.write(ACK)
+            ser.flush()
             _, elen, data_crc, resends = struct.unpack("<IIII", body)
-            print(f"[+] done: {elen} bytes, {blocks} blocks, {resends} resends")
+            print(f"[+] done: {elen} bytes, {blocks} blocks, {resends} resends, {resyncs} resyncs")
             break
         else:
             print(f"[!] unknown frame type {typ!r}")
             ser.write(CAN)
+            ser.flush()
             return 1
 
     ser.baudrate = CONSOLE_BAUD
